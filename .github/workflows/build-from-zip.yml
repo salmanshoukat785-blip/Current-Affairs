@@ -1,0 +1,50 @@
+name: Build APK from ZIP
+
+on:
+  push:
+    paths: ['**.zip']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip project
+        run: |
+          ZIP=$(ls *.zip | sort -V | tail -n 1)
+          echo "Building $ZIP"
+          unzip -q "$ZIP" -d unzipped
+          SETTINGS=$(find unzipped -name settings.gradle.kts -not -path '*/__MACOSX/*' | head -n 1)
+          if [ -z "$SETTINGS" ]; then echo "settings.gradle.kts not found in zip"; exit 1; fi
+          echo "PROJECT=$(dirname "$SETTINGS")" >> "$GITHUB_ENV"
+
+      - name: Add Firebase config
+        env:
+          GS: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GS" ]; then
+            printf '%s' "$GS" > "$PROJECT/app/google-services.json"
+          else
+            echo "::warning::GOOGLE_SERVICES_JSON secret missing: app will only show the setup screen"
+          fi
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build APK
+        run: gradle -p "$PROJECT" assembleDebug --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CurrentAffairs-apk
+          path: ${{ env.PROJECT }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          
