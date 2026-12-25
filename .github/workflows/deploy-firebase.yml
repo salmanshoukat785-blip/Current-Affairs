@@ -1,0 +1,46 @@
+name: Deploy Firebase
+
+on:
+  workflow_dispatch:
+    inputs:
+      admin_email:
+        description: Make this registered user admin (leave empty to only deploy)
+        required: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prepare
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -z "$SA" ]; then echo "::error::FIREBASE_SERVICE_ACCOUNT secret missing"; exit 1; fi
+          printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+          echo "GOOGLE_APPLICATION_CREDENTIALS=$RUNNER_TEMP/sa.json" >> "$GITHUB_ENV"
+          echo "PROJECT_ID=$(jq -r .project_id "$RUNNER_TEMP/sa.json")" >> "$GITHUB_ENV"
+          unzip -q "$(ls *.zip | sort -V | tail -n 1)" -d unzipped
+          echo "FB=$(dirname "$(find unzipped -name firebase.json | head -n 1)")" >> "$GITHUB_ENV"
+      - name: Install
+        run: |
+          npm install -g firebase-tools
+          npm --prefix "$FB/functions" install
+      - name: Deploy
+        run: cd "$FB" && firebase deploy --only functions,firestore:rules --project "$PROJECT_ID" --non-interactive --force
+      - name: Set admin
+        if: inputs.admin_email != ''
+        env:
+          EMAIL: ${{ inputs.admin_email }}
+        run: |
+          cd "$FB/functions"
+          node --input-type=module -e '
+          import { initializeApp } from "firebase-admin/app";
+          import { getAuth } from "firebase-admin/auth";
+          initializeApp({ projectId: process.env.PROJECT_ID });
+          const user = await getAuth().getUserByEmail(process.env.EMAIL.trim());
+          await getAuth().setCustomUserClaims(user.uid, { admin: true });
+          console.log("Admin set. Sign out and sign in again in the app.");'
